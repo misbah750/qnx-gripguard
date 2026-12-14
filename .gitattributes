@@ -1,0 +1,3 @@
+# Shell scripts and the QNX Makefile run in Linux/WSL: always keep LF line endings
+*.sh text eol=lf
+qnx/Makefile text eol=lf

@@ -1,0 +1,6 @@
+# Host side (bridge, light simulator, evaluator, tests). Python 3.9+.
+numpy>=1.22
+matplotlib>=3.5
+pytest>=7
+# CARLA adapter only (Linux recommended; the carla wheel must match the simulator version):
+# carla==0.9.15

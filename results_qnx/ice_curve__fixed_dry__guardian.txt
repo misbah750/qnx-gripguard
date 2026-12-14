@@ -1,0 +1,2 @@
+[qnx] decisions=707 exec_us p50<=10 p95<=60 p99<=140 max=3182 | timer interval ms min=10.886 mean=20.009 max=29.363 | missed_deadlines=0
+snapshots overwritten before decision: 0, packets from non-allowed peers: 0

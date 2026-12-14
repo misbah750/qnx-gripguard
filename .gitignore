@@ -1,0 +1,35 @@
+# build outputs
+build/
+*.o
+*.exe
+*.tmp
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# run logs written to the working directory
+gripguard_decisions.csv
+carla_run.csv
+
+# scratch evaluation output (the committed results live in results/)
+results_smoke/
+
+# per-run traces and decision logs (about 22 MB); regenerate with
+#   cd host && python -m evaluator.run_all --out ../results
+results/*__trace.csv
+results/*__decisions.csv
+
+# QNX build output (make in qnx/)
+qnx/build-*/
+
+# QNX evaluation (scripts/qnx_eval.sh): keep summaries, timing, runtime output and the
+# real-time decision logs; drop the large per-run traces and lockstep decision logs
+results_qnx/*__trace.csv
+results_qnx/*__decisions.csv
+results_qnx/cpu_load/*__trace.csv
+!results_qnx/link_dropout__gripguard__decisions.csv
+results_quick/
+results_manual/

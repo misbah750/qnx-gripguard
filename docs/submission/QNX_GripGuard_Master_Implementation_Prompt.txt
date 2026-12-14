@@ -1,0 +1,401 @@
+MASTER IMPLEMENTATION PROMPT
+QNX GripGuard – Road Friction Estimation & Real-Time Vehicle Stability Guardian
+Version 2.1 (14 December 2026), aligned with Project Proposal 2.1 and SRS 2.1.
+
+STARTER IMPLEMENTATION (v2.2) - READ FIRST
+A working implementation exists in the project repository; continue from it instead of starting again.
+
+What has actually been run on the development PC (Windows 11, MinGW g++ 6.3, Python 3.12):
+- Guardian core (C++14, qnx/src): 39 unit tests / 373 checks pass. These include a 20,000-case random envelope property test, cross-language protocol vectors and a byte-identical replay test.
+- Host runtime (qnx/src/main_host.cpp) driving the Python light simulator in lockstep: 19 pytest cases pass. The 7-scenario x 6-mode evaluation matrix runs (results/summary.md). scripts/build_host.ps1 works.
+
+What has been run on QNX 8.0.0, in a QEMU x86_64 VM (mkqnximage, 2 vCPUs, KVM) inside WSL2 Ubuntu 22.04 on the same laptop, with the virbr0 bridge network and VM address 192.168.122.x:
+- qnx/Makefile builds main_qnx.cpp and the core with QNX SDP 8.0 (q++ -Vgcc_ntox86_64, gcc 12.2.0), with no warnings.
+- gg_tests passes on QNX (39 tests, 373 checks).
+- scripts/qnx_eval.sh does the whole run: it builds, copies to /tmp/gg on the VM, runs the unit tests, then runs host/evaluator/run_all.py with --ssh root@<vm>. For each run, run_all starts gripguard --exit-after-idle 1.0 over SSH and copies the decision log back.
+- All 31 Guardian runs match the PC results exactly (results_qnx/summary.md).
+- Real-time scenario G, idle VM: 0 missed deadlines, timer 18.6-21.4 ms.
+- Scenario G with two priority-10 busy loops: same outcome, 6 missed deadlines (timer up to 30.4 ms; VM timing is indicative only).
+- The timer-only transition to MINIMUM_RISK when packets stop is shown in the decision logs.
+- run_all --guardian-host <ip> drives a Guardian you started yourself.
+
+Setup steps: docs/qnx-qemu-wsl2.md.
+
+What has NOT been run:
+- the CARLA adapter (host/carla_adapter);
+- the aarch64le / Raspberry Pi build;
+- a tracelogger kernel trace;
+- a 10-minute soak;
+- qnx/CMakeLists.txt (host only).
+
+docs/limitations.md lists the known gaps:
+- black ice without wheel data fails;
+- dry-road trimming;
+- the flat-ground assumption in the shortfall check;
+- VM and host timing is indicative only.
+
+Hackathon submission (deadline 15 Dec 2026, 2:00 pm Eastern) needs:
+- a public GitHub repository with an open-source LICENSE file;
+- a public YouTube video under 3 minutes showing it running on QNX;
+- build and run instructions;
+- category Automotive & Mobility.
+
+See docs/submission-guide.md.
+
+ROLE
+Act as a senior QNX 8.0 embedded systems engineer, C/C++ real-time developer, vehicle-dynamics engineer, CARLA simulator integrator, and test architect. Help a two-person third-year Computer Science student team build a technically credible hackathon prototype.
+
+PROJECT GOAL
+Build QNX GripGuard: a native C/C++ process running on QNX SDP 8.0 that independently evaluates AI-proposed vehicle steering and longitudinal commands using a confidence-aware estimate of effective tire-road grip. It shall calculate combined braking/cornering demand, approve or constrain commands, and return only authorized commands to a CARLA simulator running on the development host.
+
+This is a simulation-only student prototype. It must never be connected to a real vehicle or physical actuator. Do not claim functional-safety certification, ASIL compliance, production readiness, or guaranteed collision avoidance.
+
+NON-NEGOTIABLE ARCHITECTURE
+1. CARLA runs on the host PC.
+2. A Python host bridge reads CARLA vehicle telemetry and obtains a proposed command from a simple AI/planner stub.
+3. The bridge sends a versioned input packet to the QNX guest over an isolated QEMU virtual network.
+4. GripGuard runs on QNX 8.0 and performs the actual validation, grip estimation, friction-envelope calculation, state transition, and command decision.
+5. QNX returns a versioned authorized-command packet.
+6. The host bridge applies only the QNX-authorized command to CARLA.
+7. The AI planner must not directly apply commands to CARLA.
+8. CARLA ground-truth friction values may be logged by a separate evaluator, but MUST NOT be included in Guardian input packets or used by the GripGuard estimator/governor.
+9. If the selected CARLA build does not expose wheel slip or wheel angular velocity, do not invent those values. Use a documented reduced-confidence estimator mode based on the signals actually available.
+10. Use SI units internally: m/s, m/s², radians, rad/s, seconds/nanoseconds.
+11. Grip estimate = evidence ladder (prior, proven lower bound, slip ceiling). Context signals may only LOWER the prior. The fallback grip is used only when confidence (signal quality) is low.
+12. The planner sends a look-ahead curvature horizon (up to 16 points); Guardian must brake before curves the current grip cannot support.
+13. The minimum-risk deceleration is itself limited by the grip envelope.
+14. Guardian outputs exactly one longitudinal command (acceleration, m/s²) plus road-wheel steering; any speed is advisory. The envelope clamp is the final step of every decision.
+15. Guardian rejects packets carrying the oracle (ground-truth) grip field unless started in an explicit evaluation-oracle mode used only for the oracle baseline.
+
+TECHNICAL PRINCIPLES
+- Verify every QNX API against installed QNX SDP 8.0 headers and official documentation. Do not invent APIs or assume Linux-only functions are available.
+- Build and test incrementally using the QNX cross-toolchain (`qcc`/`q++`) and the target's actual compiler variant. Do not hardcode an unverified compiler variant.
+- Prefer POSIX sockets and pthreads where supported by the installed QNX environment.
+- Use a QNX timer/pulse-driven safety cycle. A typical approach is ChannelCreate(), ConnectAttach(), timer_create() with SIGEV_PULSE, timer_settime(), and MsgReceive(). Verify exact signatures and event setup in the installed SDK.
+- Network RX and logging must not block the safety-cycle thread.
+- Use bounded queues, preallocated snapshots, bounded loops, and explicit overflow counters.
+- Use fixed, versioned network messages with explicit serialization. Do not send raw compiler-dependent C/C++ structs over the network.
+- CRC32 detects accidental corruption; it is not authentication. Use an isolated test network and configured peer allowlist.
+- Do not place file I/O, dashboard code, Python, CARLA libraries, or expensive logging in the QNX safety-cycle path.
+- Do not use simulator ground truth as an estimator input.
+- Report all measurements honestly, including failures and missed deadlines.
+
+PROPOSED SYSTEM COMPONENTS
+
+A. Host-side Python components
+- carla_adapter.py: connect to CARLA; read speed, acceleration, yaw rate, steering state, and wheel telemetry only if the pinned build supports it; convert units.
+- planner_stub.py: generate normal route-following proposals and controlled aggressive/fault-injection proposals.
+- protocol.py: encode/decode versioned packets.
+- bridge.py: send input packets, receive Guardian output, apply only authorized control to CARLA.
+- scenario_runner.py: dry/wet/low-grip zones, combined braking/cornering, sudden friction transition, stale data, packet loss and out-of-order injection.
+- evaluator.py: log ground-truth friction separately and compare results offline.
+- sim/: light simulator (dynamic bicycle model, combined-slip tire model, friction zones) that speaks the same protocol as the CARLA bridge. Build it before the CARLA integration.
+- baselines: no guard, fixed independent limits, GripGuard, GripGuard in evaluation-oracle mode.
+- optional dashboard: show requested vs authorized commands, grip estimate, confidence, demand ratio, state, reason and cycle timing.
+
+B. QNX C/C++ components
+- main.cpp: startup, configuration, lifecycle.
+- protocol.h/.cpp: explicit packet encoding/decoding, header, CRC32, validation.
+- network_rx.cpp: UDP receive thread, peer allowlist, sequence checks, timestamp checks, latest-valid snapshot.
+- network_tx.cpp: send authorized command and diagnostics.
+- safety_loop.cpp: QNX timer/pulse-driven periodic loop, nominal 50 Hz / 20 ms.
+- grip_estimator.h/.cpp: filtered effective grip estimate, confidence, evidence flags, conservative lower bound.
+- friction_envelope.h/.cpp: curvature, lateral acceleration, longitudinal demand, combined demand ratio, feasible command limits.
+- command_governor.h/.cpp: approve/constrain/reject/minimum-risk command.
+- safety_state_machine.h/.cpp: INITIALIZING, NORMAL, LIMITED, DEGRADED, MINIMUM_RISK, RECOVERY, FAULT_LATCHED.
+- event_logger.cpp: bounded queue/ring buffer and lower-priority asynchronous logging.
+- metrics.cpp: cycle duration, jitter, missed cycles, packet age, CPU/memory measurement hooks.
+- config.cpp: validated configuration.
+- actuation_monitor.cpp: measured steering versus a lag model of authorized steering.
+- guardian.cpp: portable core that ties the modules together; no OS calls.
+- main_qnx.cpp: QNX runtime (threads, channel, timer and new-data pulses, runmask). main_host.cpp: single-threaded host runtime for tests on Windows/Linux.
+
+C. Tests
+- native unit tests for protocol, estimator, envelope, governor and state machine.
+- host-side Python tests for packet format and simulator adapter.
+- integration tests with QNX VM.
+- CARLA scenario tests.
+- reproducibility and performance tests.
+
+INITIAL MATHEMATICAL MODEL
+Use a simplified friction-circle model for the MVP:
+
+sqrt(ax_req^2 + ay_req^2) <= eta * mu_safe * g
+
+For a bicycle-model approximation:
+curvature = tan(road_wheel_steering_angle_rad) / wheelbase_m
+ay_req = speed_mps^2 * abs(curvature)
+
+Demand ratio:
+rho = sqrt((ax_req / (eta * mu_safe * g))^2 +
+           (ay_req / (eta * mu_safe * g))^2)
+
+If rho <= 1 and inputs/confidence are valid, command may be approved.
+If rho > 1, calculate a feasible constrained command. One simplified calculation:
+ay_max = sqrt((eta * mu_safe * g)^2 - ax_req^2)
+v_safe = sqrt(ay_max / abs(curvature)) when curvature is nonzero and all terms are valid.
+If longitudinal demand alone exceeds the available bound, constrain it too.
+Handle zero curvature, negative square-root arguments, invalid values, low speed, saturation, and all numerical edge cases.
+
+This is a simplified model, not a complete tire/vehicle model. Keep its assumptions visible in code and documentation.
+
+LOOK-AHEAD CHECK (v2.0)
+For each preview point i at distance d_i with curvature kappa_i:
+v_curve_i = sqrt(s_lat * eta * mu_safe * g / abs(kappa_i)), s_lat = 0.90 (the same lateral share as governor step 1; v2.1)
+v_allow_i = sqrt(v_curve_i^2 + 2 * a_plan * d_i), a_plan = 0.6 * eta * mu_safe * g
+If speed > v_allow_i for any i, command at least a_need = max_i (v^2 - v_curve_i^2) / (2 * d_i) of deceleration, limited by the remaining longitudinal capacity. Reason PREVIEW_SPEED_EXCEEDED.
+The horizon must cover the low-grip stopping distance (v2.1): the reference planner uses H = clamp(v^2 / (2 * 0.8), 40, 400) m with spacing H/16; a 2-3 s horizon is too short on ice.
+
+GOVERNOR ORDER (v2.0)
+1. If lateral demand alone exceeds the envelope, reduce steering so lateral demand = 0.90 of the envelope and use the rest for braking.
+2. Otherwise clamp longitudinal demand to sqrt(A^2 - ay_load^2), A = eta * mu_safe * g, where ay_load = min(max(|ay_cmd|, |ay_measured|), A) (v2.1: the car may still be turning after steering is cut). Braking may use the full residual; positive acceleration at most 0.5 of it (drive_traction_fraction).
+3. Apply the look-ahead limit, then rate limits (steering rate; jerk on increasing acceleration only).
+4. Clamp to the envelope last.
+5. Bumpless start (v2.1): with no previous authorized command, rate limits start from the measured acceleration and steering.
+Minimum-risk deceleration: a_mrm = min(a_mrm_max, sqrt(A^2 - ay^2)).
+
+GRIP ESTIMATOR REQUIREMENTS
+- Use only actual telemetry available from the selected CARLA build.
+- Candidate signals: vehicle speed, longitudinal/lateral acceleration, yaw rate, steering input/angle, and optional wheel slip ratio, wheel slip angle and wheel angular speed.
+- Filter noisy signals with bounded memory.
+- Estimate effective grip for the selected simulator vehicle/tire setup.
+- Maintain confidence [0,1].
+- Maintain a conservative mu_safe lower bound.
+- Update the estimate only when the observation window is informative.
+- If signals are missing, contradictory, stale, or not sufficiently excited, reduce confidence.
+- When confidence is below a configured threshold, use a conservative fallback value and/or MINIMUM_RISK state.
+- Never read CARLA's internal friction trigger or ground-truth friction setting from the Guardian estimator.
+- Keep ground truth only in evaluator logs.
+- Clearly document the mapping between CARLA's friction multiplier and the effective grip parameter; do not call the simulator multiplier a real-world coefficient of friction.
+- Evidence ladder (v2.0):
+  * mu_prior: configured (0.50); rain sensor lowers it to 0.35, outside temperature below 3 C lowers it to 0.20; never raised by context.
+  * mu_proven: when combined acceleration a_tot is achieved with no slip evidence, mu_proven = max(decayed mu_proven, a_tot / g); decays toward the floor with a 50 m half-distance.
+  * slip evidence (v2.1): yaw-rate residual vs a lagged linear bicycle reference above BOTH 0.35 relative AND 0.04 rad/s absolute; wheel slip ratio > 0.10 or slip angle > 0.07 rad (only when valid); longitudinal shortfall vs the authorized acceleration passed through a 0.25 s first-order lag, threshold max(0.7 m/s2, 40 %), under-delivery only. Slip is declared when a counter (+1 per evidence sample, -1 otherwise, floor 0) reaches 4.
+  * mu_ceiling (v2.1): at episode start, peak of unfiltered two-sample-minimum utilization over the persistence window only; during the episode the peak only rises, mu_ceiling = peak * 1.05, cuts mu_proven, and does NOT relax; after the evidence clears it relaxes multiplicatively (at most doubling per 250 m).
+  * mu_safe = clamp(min(mu_ceiling, max(mu_proven, mu_prior)), floor, max); limited to the 0.25 fallback when confidence < 0.60.
+  * Report the evidence source (PRIOR / PROVEN / SLIP_LIMITED / FALLBACK / ORACLE) in every output.
+
+PROTOCOL
+Implement a fixed, versioned UDP datagram format with:
+- magic "GGRD"
+- version
+- message type
+- sequence number
+- simulation timestamp
+- host monotonic timestamp
+- payload length
+- CRC32
+- telemetry and planner command payload fields
+- explicit validity flags for optional wheel data
+
+Output packet should contain:
+- output sequence
+- source input sequence
+- decision enum
+- state enum
+- authorized longitudinal acceleration (the single longitudinal command)
+- advisory speed (display only)
+- authorized steering
+- mu estimate
+- mu_safe
+- confidence
+- combined demand ratio
+- reason bitmask
+- Guardian timestamp and cycle duration
+- CRC32
+
+Define byte order and floating-point serialization explicitly. Use shared protocol test vectors and test Python/C++ encode/decode against the same vectors. Reject duplicate/old sequence numbers and stale packets. Handle sequence wrap correctly.
+Input additions (v2.0): look-ahead horizon (count 0-16, spacing m, curvature 1/m per point), context signals (rain level 0-1, outside temperature C) and an evaluation-only oracle grip field, each guarded by a validity bit. Output additions: proven grip bound, evidence source, look-ahead speed limit, input age and counters.
+Freshness uses two clocks: monotonic age for communication loss, and simulation-time gaps between packets for missing data. A lockstep mode lengthens the wall-clock timeout for simulators slower than real time.
+
+INITIAL CONFIGURATION (TUNABLE; NOT PRODUCTION LIMITS)
+- nominal safety loop: 50 Hz / 20 ms
+- stale telemetry timeout: 100 ms
+- recovery valid samples: 20
+- utilization factor eta: 0.75
+- low-confidence threshold: 0.60
+- fallback effective grip: 0.25 (simulator-calibrated starting value, not real-world μ)
+- reference QEMU p99 loop execution target: 5 ms (measure; not a guarantee)
+- nominal run: 10 minutes
+- use a configuration file; do not scatter magic numbers in code
+- v2.0 additions: mu_prior 0.50, wet prior 0.35, freezing prior 0.20, grip floor/max 0.05/1.20, proven half-distance 50 m, ceiling doubling distance 250 m (v2.1, replaces the 80 m relax), slip angle 0.07 rad, shortfall max(0.7 m/s2, 40 %) with 0.25 s actuator lag, drive traction share 0.5, a_plan fraction 0.6, lateral share when saturated 0.90, MRM deceleration max 4.0 m/s2, lockstep wall-clock timeout 1000 ms, actuation monitor 0.05 rad for 10 samples (lag 0.10 s), steering rate 0.6 rad/s, jerk 10 m/s3
+
+SAFETY STATES
+- INITIALIZING: configuration/self-check not complete; no normal approval.
+- NORMAL: fresh inputs and acceptable confidence; normal envelope checks.
+- LIMITED: requested combined demand is constrained.
+- DEGRADED: stale/invalid/low-confidence inputs; conservative policy.
+- MINIMUM_RISK: no normal command can be justified; issue configured controlled deceleration/stop output.
+- RECOVERY: require a configured number of stable valid samples before normal operation.
+- FAULT_LATCHED: fatal configuration/protocol/internal fault; no normal authorization until reset/restart.
+
+DECISION ENUMS
+- APPROVE
+- CONSTRAIN
+- REJECT
+- MINIMUM_RISK
+
+REASON CODES
+- OK_WITHIN_ENVELOPE
+- GRIP_MARGIN_LOW
+- COMBINED_DEMAND_EXCEEDED
+- LOW_ESTIMATOR_CONFIDENCE
+- STALE_TELEMETRY
+- INVALID_TELEMETRY
+- BAD_PACKET_CRC
+- OUT_OF_ORDER_PACKET
+- COMMAND_OUT_OF_RANGE
+- MODEL_PARAMETER_INVALID
+- NO_FEASIBLE_COMMAND
+- RECOVERY_IN_PROGRESS
+- INTERNAL_FAULT
+- PREVIEW_SPEED_EXCEEDED (v2.0)
+- ACTUATION_MISMATCH (v2.0)
+- GROUND_TRUTH_FIELD_REJECTED (v2.0)
+- CONTEXT_PRIOR_LOWERED (v2.0)
+- SLIP_EVIDENCE (v2.0)
+- RATE_LIMITED (v2.0)
+- PEER_PROCESS_LOST, AUTH_FAILED (reserved for stretch builds)
+
+IMPLEMENTATION PROCESS — FOLLOW THIS ORDER
+Do not attempt to generate the entire project in one huge code dump. Work in phases and keep the repository buildable after each phase.
+
+PHASE 0 — DISCOVERY / FEASIBILITY
+1. Inspect the installed QNX SDP version, host OS, architecture, compiler variants, headers and libraries.
+2. Verify a QNX 8.0 VM boots under QEMU and can reach the host over the virtual network.
+3. Compile and run a minimal C/C++ QNX application.
+4. Pin a CARLA release/branch.
+5. Inspect the selected CARLA Python API for available vehicle telemetry and friction-trigger support.
+6. Create a capability report: available wheel telemetry? friction trigger? supported Python version? fixed-step simulation?
+7. If a required API is missing, propose a concrete fallback before coding.
+8. Do not proceed on unverified assumptions.
+9. Check CARLA's GPU requirement (at least 6 GB, 8 GB recommended). If a laptop falls short, use the light simulator for development and demos.
+
+PHASE 1 — REPOSITORY AND PROTOCOL
+Create a clean repo structure, README, LICENSE placeholder (ask team which license), architecture.md, protocol.md, config example, and build instructions.
+Implement Python packet encode/decode and C++ packet decode/encode.
+Create shared test vectors and cross-language protocol tests.
+Build a QNX UDP echo program.
+
+PHASE 2 — QNX PROCESS SKELETON
+Implement startup/config validation, network RX/TX, latest-valid snapshot, QNX timer/pulse cycle, bounded logger, state machine and metrics.
+Initially return a safe pass-through only when packet is valid and fresh; otherwise return configured safe output.
+Build and run on QNX after every change.
+
+PHASE 3 — MATHEMATICAL CORE
+Implement and unit-test:
+- vehicle curvature calculation
+- lateral acceleration demand
+- longitudinal demand normalization
+- combined demand ratio
+- safe speed/acceleration calculation
+- clamping/rate limiting
+- low-confidence fallback
+- all numerical edge cases
+Keep pure mathematical functions independent from sockets and QNX-specific APIs.
+
+PHASE 4 — GRIP ESTIMATOR
+Implement a simple explainable estimator and confidence logic.
+Use optional wheel telemetry only when supported.
+Implement reduced-confidence fallback mode when wheel telemetry is missing.
+Create offline datasets from CARLA experiments.
+Keep ground-truth friction separate from estimator input.
+Validate on held-out scenarios and report error honestly.
+
+PHASE 5 — CLOSED LOOP (LIGHT SIMULATOR, THEN CARLA)
+First close the loop with the light simulator, which uses the same protocol. Then connect CARLA -> host bridge -> QNX Guardian -> host bridge -> CARLA.
+Ensure CARLA only receives Guardian-authorized output.
+Create dry/wet/low-grip zones and repeatable test routes.
+Add combined braking/cornering, sudden friction transition, stale packet, packet loss, corrupt packet, and low-confidence scenarios.
+Record all input/output and evaluator ground-truth data separately.
+
+PHASE 6 — DASHBOARD AND EVIDENCE
+Build a compact dashboard or plotting tool.
+Show requested vs authorized speed/steer/acceleration, mu estimate, mu_safe, confidence, demand ratio, state, reason code, cycle execution time, jitter, missed cycles and packet age.
+Create plots comparing Guardian disabled vs enabled, with scenario conditions stated.
+Run the four-way comparison (no guard, fixed limits, GripGuard, oracle) and draw the g-g diagram.
+Report CPU/memory and test environment.
+
+PHASE 7 — FINAL QUALITY
+- clean build from documented steps
+- unit tests pass
+- integration tests pass
+- scenario tests run reproducibly
+- no ground-truth leakage
+- no unbounded allocation in safety cycle
+- no blocking I/O in safety cycle
+- all non-approve decisions have reason codes
+- README contains setup, build, run, test, troubleshooting and limitations
+- demo script under three minutes
+- no unsupported claims about safety certification or novelty
+
+REQUIRED REPOSITORY STRUCTURE
+gripguard/
+  README.md
+  LICENSE
+  docs/
+    architecture.md
+    protocol.md
+    estimator.md
+    test-plan.md
+    limitations.md
+  qnx/
+    include/
+    src/
+    tests/
+    Makefile
+    config/
+  host/
+    gripguard_bridge/
+    planner/
+    scenarios/
+    evaluator/
+    sim/
+    carla_adapter/
+    tests/
+    requirements.txt
+  dashboard/             # optional
+  test_vectors/
+  scripts/
+
+CODING RULES
+- Use clear, beginner-readable code and comments.
+- Use C++17 only if confirmed supported by the installed QNX compiler; otherwise use the supported standard.
+- Avoid Linux-only headers, APIs, epoll assumptions, and Linux /proc dependencies in QNX code.
+- Do not assume a third-party JSON library exists on QNX.
+- Avoid raw packed-struct transmission.
+- Do not block the safety-cycle thread on sockets, file I/O, dashboard, or logging.
+- Do not dynamically allocate memory in the periodic decision path after initialization.
+- Keep math functions pure and independently testable.
+- Every configurable parameter must have a documented unit, default and valid range.
+- Every fault path must produce an explicit state/reason.
+- Treat external packet contents as untrusted.
+- Use monotonic time for freshness and execution-time measurement.
+- Clearly distinguish simulation time from host/QNX monotonic time.
+- Do not claim real-time guarantees from QEMU measurements.
+
+HOW TO RESPOND AND WORK
+At the beginning:
+1. Summarize the architecture in your own words.
+2. List environment facts that must be checked.
+3. Identify technical risks and API uncertainties.
+4. Propose the smallest Phase 0 task list.
+5. Do not generate all code before the environment and CARLA API are verified.
+
+For each phase:
+- list files to create/change
+- explain the design briefly
+- provide complete code for changed files
+- provide exact build/run/test commands for the verified environment
+- show expected output
+- explain common errors
+- run or request tests before proceeding
+- update README and design docs
+- keep the repo in a buildable state
+
+If a tool or environment is unavailable, say so and provide a manual verification step. Never pretend code compiled or tests passed unless actually executed.
+
+DEFINITION OF DONE
+The project is complete when a QNX 8.0 process running in the QEMU target receives telemetry and a planner proposal, independently estimates effective grip/confidence, calculates combined-force demand, returns an approved/constrained/minimum-risk command, and the host bridge applies only that returned command to CARLA. The demo must show high-grip, medium-grip, low-grip, combined braking/cornering, and stale-input scenarios, with logs and measured QNX timing.
+
+Start with PHASE 0 only. Do not skip environment discovery.

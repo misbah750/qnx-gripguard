@@ -1,0 +1,46 @@
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+CPU:X86_64 Release:8.0.0  FreeMem:853MB/1023MB BootTime:Dec 14 15:26:58 UTC 2026
+Processes: 25, Threads: 120
+Processor1: 10749490 AMD I86 F25M68S1 3474MHz FPU 
+Processor2: 10749490 AMD I86 F25M68S1 3474MHz FPU 
+[ ok ] crc32_known_vector
+[ ok ] protocol_sizes
+[ ok ] input_roundtrip
+[ ok ] output_roundtrip
+[ ok ] decode_rejects_corruption
+[ ok ] sequence_wrap
+[ ok ] cross_language_vectors
+[ ok ] validator_sequence_and_gaps
+[ ok ] validator_ground_truth_field
+[ ok ] validator_invalid_telemetry
+[ ok ] envelope_math
+[ ok ] governor_approves_inside_envelope
+[ ok ] governor_constrains_combined_demand
+[ ok ] governor_lateral_saturation_priority
+[ ok ] governor_envelope_property_random
+[ ok ] governor_lookahead_brakes_before_curve
+[ ok ] governor_uses_measured_lateral_load
+[ ok ] governor_traction_fraction_limits_acceleration
+[ ok ] governor_reject_output
+[ ok ] governor_grip_aware_minimum_risk
+[ ok ] governor_invalid_model_never_approves
+[ ok ] estimator_prior_and_context
+[ ok ] estimator_proven_bound_and_decay
+[ ok ] estimator_slip_ceiling_from_wheel_slip
+[ ok ] estimator_sudden_grip_drop_not_optimistic
+[ ok ] estimator_slip_from_yaw_residual
+[ ok ] estimator_accel_shortfall_is_lag_aware
+[ ok ] estimator_ceiling_relaxes_multiplicatively
+[ ok ] estimator_low_confidence_fallback
+[ ok ] estimator_oracle_mode
+[ ok ] state_machine_transitions
+[ ok ] state_machine_invalid_and_fault
+[ ok ] actuation_monitor
+[ ok ] metrics_percentiles
+[ ok ] u64_formatting
+[ ok ] ring_buffer_bounded
+[ ok ] config_file_loading
+[ ok ] guardian_dry_cruise_and_stale
+[ ok ] guardian_replay_is_deterministic
+
+373 checks, 0 failures, 39 tests

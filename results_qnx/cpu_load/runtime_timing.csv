@@ -1,0 +1,2 @@
+scenario,mode,runtime,decisions,exec_p50_us,exec_p95_us,exec_p99_us,exec_max_us,timer_min_ms,timer_mean_ms,timer_max_ms,missed_deadlines
+link_dropout,gripguard,qnx,1262.0,10.0,30.0,70.0,589.0,3.987,20.0,30.427,6.0

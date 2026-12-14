@@ -1,0 +1,26 @@
+[
+ {
+  "scenario": "link_dropout",
+  "mode": "gripguard",
+  "status": "completed",
+  "loss_of_control": 0,
+  "road_departure": 0,
+  "max_abs_lateral_m": 0.14854836436945412,
+  "max_abs_sideslip_deg": 0.6937491924458149,
+  "time_at_friction_limit_s": 0.0,
+  "duration_s": 25.639999999999542,
+  "distance_m": 481.9200982925044,
+  "mean_speed_mps": 18.80946186453741,
+  "peak_g": 0.3558233070918296,
+  "constrain_pct": 38.68954758190328,
+  "reject_pct": 0.0,
+  "mrm_pct": 1.6380655226209049,
+  "bridge_fallback_cycles": 0,
+  "guardian_exec_p99_us": 54.33000000000038,
+  "guardian_exec_max_us": 589.0,
+  "reasons_seen": "OK_WITHIN_ENVELOPE GRIP_MARGIN_LOW COMBINED_DEMAND_EXCEEDED STALE_TELEMETRY RECOVERY_IN_PROGRESS RATE_LIMITED",
+  "mu_safe_over_true_max": -0.4,
+  "time_mu_optimistic_s": 0.0,
+  "states_seen": "INITIALIZING NORMAL LIMITED DEGRADED MINIMUM_RISK RECOVERY"
+ }
+]
