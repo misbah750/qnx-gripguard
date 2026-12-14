@@ -34,7 +34,7 @@ show "ssh $TARGET uname -a; pidin info"
 
 step "2. GripGuard is built with the QNX SDP 8.0 toolchain (q++, gcc 12.2.0)"
 show "file qnx/build-x86_64/gripguard"
-file "$ROOT/qnx/build-x86_64/gripguard" | sed 's/, BuildID.*//'
+(cd "$ROOT" && file qnx/build-x86_64/gripguard) | sed 's/, BuildID.*//'
 
 step "3. Its unit tests, running on QNX"
 show "ssh $TARGET $REMOTE_DIR/gg_tests protocol_vectors.txt"

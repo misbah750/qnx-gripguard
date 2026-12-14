@@ -2,5 +2,8 @@
 numpy>=1.22
 matplotlib>=3.5
 pytest>=7
+# Demo video only (evaluator/video.py, evaluator/scene3d.py; ffmpeg must be on PATH):
+panda3d>=1.10
+opencv-python>=4.5
 # CARLA adapter only (Linux recommended; the carla wheel must match the simulator version):
 # carla==0.9.15

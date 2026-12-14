@@ -39,7 +39,7 @@ from gripguard_bridge.protocol import DECISIONS, STATES, reasons_to_names  # noq
 from scenarios.library import library  # noqa: E402
 
 W, H, DPI, FPS = 1280, 720, 100, 30
-CTX = {"qnx": False, "results_name": "results"}  # set in main() from --results
+CTX = {"qnx": False, "results_name": "results", "results": "results"}  # set in main() from --results
 G = 9.81
 ETA = 0.75
 
@@ -176,6 +176,30 @@ def appear(t, t0, d=0.4):
     return float(np.clip((t - t0) / d, 0, 1))
 
 
+def view3d(fig, rect, img, zorder=0):
+    """Show a rendered 3D image in a figure rectangle (x, y, w, h in figure fractions)."""
+    ax = fig.add_axes(rect)
+    ax.imshow(img, extent=(0, 1, 0, 1), aspect="auto", interpolation="antialiased")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_axis_off()
+    ax.set_zorder(zorder)
+    return ax
+
+
+def fit(img, rect) -> np.ndarray:
+    import cv2
+    pw, ph = int(round(rect[2] * W)), int(round(rect[3] * H))
+    return cv2.resize(img, (pw, ph), interpolation=cv2.INTER_AREA)
+
+
+def shade(img, ramp) -> np.ndarray:
+    """Darken a background frame so text on it stays readable. ramp: (row from the top 0..1, brightness)."""
+    y = np.linspace(0.0, 1.0, img.shape[0])
+    f = np.interp(y, [p for p, _ in ramp], [v for _, v in ramp])[:, None, None]
+    return (img * f).astype(np.uint8)
+
+
 def car_polygon(x, y, psi, L=4.6, Wd=1.9):
     hl, hw, c = L / 2, Wd / 2, 0.45
     pts = np.array([(hl - c, hw), (hl, hw - c), (hl, -hw + c), (hl - c, -hw), (-hl, -hw), (-hl, hw)])
@@ -220,20 +244,38 @@ class RoadArt:
 
 
 # ------------------------------------------------------------------ scenes
+CINE: Dict[str, object] = {}
+
+
+def cine_trace(results: str, scenario: str, mode: str):
+    key = f"{scenario}/{mode}"
+    if key not in CINE:
+        from evaluator.scene3d import camera_course, get_world
+        d = load_trace(results, scenario, mode)
+        CINE[key] = (get_world(scenario), d, camera_course(d))
+    return CINE[key]
+
+
 def scene_title(fig, t, dur):
     fig.patch.set_facecolor(BG)
+    world, d, _ = cine_trace(CTX["results"], "black_ice_curve", "gripguard")
+    i = at(d, 0.6 + 0.9 * t)
+    img = world.render_orbit(d, i, t, BLUE, "title", 2.55 - 0.12 * t, W / H, radius=9.5, height=1.5, fov=40,
+                             look_z=1.35)
+    view3d(fig, [0, 0, 1, 1], shade(fit(img, [0, 0, 1, 1]), [(0, 0.30), (0.38, 0.45), (0.55, 0.9), (0.84, 0.9),
+                                                            (1.0, 0.35)]))
     a = appear(t, 0.2, 0.6)
-    text(fig, 0.5, 0.58, "QNX GripGuard", size=44, weight="bold", ha="center", alpha=a)
-    text(fig, 0.5, 0.50, "A grip-aware safety Guardian for automated driving", size=18, color=INK2, ha="center",
+    text(fig, 0.5, 0.80, "QNX GripGuard", size=44, weight="bold", ha="center", alpha=a)
+    text(fig, 0.5, 0.735, "A grip-aware safety Guardian for automated driving", size=18, color=INK, ha="center",
          alpha=appear(t, 0.7, 0.6))
-    text(fig, 0.5, 0.43, "QNX Global Hackathon 2026  ·  " + ("simulated car, Guardian on QNX 8.0" if CTX["qnx"]
+    text(fig, 0.5, 0.685, "QNX Global Hackathon 2026  ·  " + ("simulated car, Guardian on QNX 8.0" if CTX["qnx"]
                                                             else "simulation demo"),
-         size=13, color=INK2, ha="center", alpha=appear(t, 1.2, 0.6))
+         size=13, color=INK, ha="center", alpha=appear(t, 1.2, 0.6))
     note = ("The car, the road and the sensors are simulated. Every Guardian decision in this video was made by the "
             "QNX 8.0 runtime\nin a virtual machine on a laptop. No real vehicle or vehicle hardware was used."
             if CTX["qnx"] else "Everything in this video is simulated: a light vehicle simulator driven through the "
             "C++ Guardian.\nNo real vehicle or hardware was used.")
-    text(fig, 0.5, 0.12, note, size=11, color=INK2, ha="center", va="center",
+    text(fig, 0.5, 0.075, note, size=11, color=INK, ha="center", va="center",
          alpha=appear(t, 1.8, 0.6), linespacing=1.5)
     fade(fig, t, dur)
 
@@ -343,9 +385,12 @@ def scene_setup(fig, t, dur):
 class Demo:
     def __init__(self, results: str, scenario: str, title: str, sub: str, t0: float, t1: float, speed: float,
                  captions: List[Tuple[float, str]], note: str = ""):
+        from evaluator.scene3d import camera_course, get_world
         self.art = RoadArt(scenario)
+        self.world = get_world(scenario)
         self.left = load_trace(results, scenario, "none")
         self.right = load_trace(results, scenario, "gripguard")
+        self.cc = {"none": camera_course(self.left), "gripguard": camera_course(self.right)}
         self.title, self.sub, self.t0, self.t1, self.speed = title, sub, t0, t1, speed
         self.captions, self.note = captions, note
         self.duration = (t1 - t0) / speed + 1.2
@@ -353,48 +398,45 @@ class Demo:
     def sim_time(self, t):
         return min(self.t0 + max(t - 0.3, 0) * self.speed, self.t1)
 
-    def panel(self, fig, x0, d, label, color, guarded, ts):
+    def panel(self, fig, x0, d, label, color, guarded, ts, t):
         ended = ts > d["t"][-1] + 1e-6
         i = at(d, ts)
-        x, y, psi = d["x"][i], d["y"][i], d["psi"][i]
-        # label
-        dot(fig, x0 + 0.008, 0.807, color, ms=12)
-        text(fig, x0 + 0.022, 0.800, label, size=14, weight="bold")
-        # view
-        vw, vh = 0.445, 0.43
-        ax = fig.add_axes([x0, 0.355, vw, vh])
-        self.art.draw(ax)
-        j0 = max(0, i - 150)
-        ax.plot(d["x"][j0:i + 1], d["y"][j0:i + 1], color=color, lw=2, alpha=0.55, zorder=3,
-                solid_capstyle="round")
-        ax.add_patch(Polygon(car_polygon(x, y, psi), closed=True, facecolor=color, edgecolor=BG, lw=1.5, zorder=4))
-        ax.add_patch(Polygon(windshield(x, y, psi), closed=True, facecolor="#0e0e0e", edgecolor="none", zorder=5))
-        span_x = 88.0
-        span_y = span_x * (vh * H) / (vw * W)
-        ax.set_xlim(x - span_x / 2, x + span_x / 2)
-        ax.set_ylim(y - span_y / 2, y + span_y / 2)
-        ax.set_aspect("equal", adjustable="box")
-        ax.set_xticks([])
-        ax.set_yticks([])
-        for sp in ax.spines.values():
-            sp.set_color(AXIS)
+        mode = "gripguard" if guarded else "none"
+        # 3D chase view, drawn from this run's simulator state
+        vx, vy, vw, vh = x0, 0.335, 0.445, 0.515
+        img = self.world.render(d, i, t, color, mode, (vw * W) / (vh * H), self.cc[mode])
+        view3d(fig, [vx, vy, vw, vh], fit(img, [vx, vy, vw, vh]))
+        fig.add_artist(Rectangle((vx, vy), vw, vh, transform=fig.transFigure, facecolor="none", edgecolor=color,
+                                 lw=2.2, zorder=6))
+        # HUD: who is driving, and the speed
+        fig.add_artist(FancyBboxPatch((vx + 0.012, vy + vh - 0.142), 0.145, 0.128, transform=fig.transFigure,
+                                      boxstyle="round,pad=0,rounding_size=0.008", facecolor="#000000", alpha=0.58,
+                                      edgecolor="none", zorder=4.5))
+        dot(fig, vx + 0.027, vy + vh - 0.043, color, ms=11)
+        text(fig, vx + 0.041, vy + vh - 0.051, label, size=13.5, weight="bold", zorder=7)
+        text(fig, vx + 0.022, vy + vh - 0.125, f"{d['v'][i] * 3.6:3.0f}", size=27, weight="bold", zorder=7)
+        text(fig, vx + 0.093, vy + vh - 0.125, "km/h", size=11.5, color=INK2, zorder=7)
+        if d["cmd_accel"][i] < -0.4 and not ended:
+            text(fig, vx + 0.093, vy + vh - 0.097, "braking", size=10, color=SERIOUS, weight="bold", zorder=7)
         # mini map
-        mm = fig.add_axes([x0 + vw - 0.105, 0.355 + vh - 0.15, 0.1, 0.145])
-        mm.set_facecolor("#101010")
-        mm.plot(self.art.track.x, self.art.track.y, color=INK2, lw=1.2)
+        mm = fig.add_axes([vx + vw - 0.098, vy + vh - 0.17, 0.09, 0.16])
+        mm.set_zorder(8)
+        mm.patch.set_facecolor("#000000")
+        mm.patch.set_alpha(0.55)
+        mm.plot(self.art.track.x, self.art.track.y, color="#cfcfcf", lw=1.3)
         for poly, z in self.art.zones:
             i0, i1 = np.searchsorted(self.art.track.s, [z.s0, min(z.s1, self.art.track.length)])
-            mm.plot(self.art.track.x[i0:i1], self.art.track.y[i0:i1], color=ICE, lw=2.4)
-        mm.plot([x], [y], "o", ms=5, color=color, mec=BG, mew=1)
+            mm.plot(self.art.track.x[i0:i1], self.art.track.y[i0:i1], color=ICE, lw=2.6)
+        mm.plot([d["x"][i]], [d["y"][i]], "o", ms=6, color=color, mec="black", mew=1)
         if self.art.zones:
-            mm.set_title("blue = ice", fontsize=7.5, color=INK2, pad=2)
+            mm.text(0.5, 0.04, "blue = ice", transform=mm.transAxes, fontsize=7.5, color=INK2, ha="center")
         mm.set_aspect("equal", adjustable="datalim")
         mm.set_xticks([])
         mm.set_yticks([])
         for sp in mm.spines.values():
-            sp.set_color(AXIS)
-        # g-g
-        gg = fig.add_axes([x0, 0.115, 0.14, 0.215])
+            sp.set_visible(False)
+        # grip circle (g-g)
+        gg = fig.add_axes([x0 + 0.004, 0.06, 0.13, 0.245])
         gg.set_facecolor(BG)
         lim = 9.5
         mu_true = d["mu_true"][i]
@@ -414,52 +456,53 @@ class Demo:
         gg.set_yticks([])
         for sp in gg.spines.values():
             sp.set_visible(False)
-        text(fig, x0 + 0.07, 0.108, "dot: grip in use · dashed: road limit" + ("\nfilled: Guardian's limit" if guarded
-                                                                             else ""),
-             size=8.5, color=INK2, ha="center", va="top", linespacing=1.3)
         # readouts
-        tx = x0 + 0.165
-        text(fig, tx, 0.275, f"{d['v'][i] * 3.6:5.0f} km/h", size=22, weight="bold")
-        text(fig, tx, 0.235, f"true road grip  μ {mu_true:.2f}", size=11, color=INK2)
+        tx = x0 + 0.15
+        text(fig, tx, 0.272, f"true road grip  μ {mu_true:.2f}", size=11, color=INK2)
         if guarded:
             dec = DECISIONS[int(d["decision"][i])] if d["decision"][i] >= 0 else "-"
             st = STATES[int(d["state"][i])] if d["state"][i] >= 0 else "-"
-            text(fig, tx, 0.195, f"Guardian assumes μ {d['mu_safe'][i]:.2f}", size=12.5, weight="bold")
-            fig.add_artist(Rectangle((tx, 0.143), 0.012, 0.022, transform=fig.transFigure,
-                                         facecolor=DECISION_COLOR.get(dec, INK2), zorder=4))
-            text(fig, tx + 0.018, 0.147, f"{dec}", size=12)
-            fig.add_artist(Rectangle((tx + 0.14, 0.143), 0.012, 0.022, transform=fig.transFigure,
-                                         facecolor=STATE_COLOR.get(st, INK2), zorder=4))
-            text(fig, tx + 0.158, 0.147, st, size=12)
-            text(fig, tx, 0.115, "why: " + reason_words(d["reasons"][i]).replace(" · ", "\n         "), size=11,
+            text(fig, tx, 0.228, f"Guardian assumes μ {d['mu_safe'][i]:.2f}", size=13, weight="bold")
+            fig.add_artist(Rectangle((tx, 0.180), 0.012, 0.022, transform=fig.transFigure,
+                                     facecolor=DECISION_COLOR.get(dec, INK2), zorder=4))
+            text(fig, tx + 0.018, 0.184, f"{dec}", size=12)
+            fig.add_artist(Rectangle((tx + 0.14, 0.180), 0.012, 0.022, transform=fig.transFigure,
+                                     facecolor=STATE_COLOR.get(st, INK2), zorder=4))
+            text(fig, tx + 0.158, 0.184, st, size=12)
+            text(fig, tx, 0.152, "why: " + reason_words(d["reasons"][i]).replace(" · ", "\n         "), size=11,
                  color=INK2, va="top", linespacing=1.35)
         else:
-            text(fig, tx, 0.195, "No Guardian", size=12.5, weight="bold")
-            text(fig, tx, 0.155, "planner commands go straight\nto the car", size=11, color=INK2, va="top",
+            text(fig, tx, 0.228, "No Guardian", size=13, weight="bold")
+            text(fig, tx, 0.192, "planner commands go straight\nto the car", size=11, color=INK2, va="top",
                  linespacing=1.35)
+        text(fig, tx, 0.072, "circle: dot = grip in use · dashed = road limit" +
+             (" ·\nfilled = Guardian's limit" if guarded else ""), size=8.5, color=INK2, va="top", linespacing=1.3)
         if ended:
-            fig.add_artist(FancyBboxPatch((x0 + 0.1, 0.375), vw - 0.2, 0.075, transform=fig.transFigure,
-                                              boxstyle="round,pad=0,rounding_size=0.01", facecolor="#000000",
-                                              alpha=0.72, edgecolor=CRIT, lw=1.5, zorder=8))
-            text(fig, x0 + 0.135, 0.4125, "✗", size=22, color=CRIT, weight="bold", va="center", zorder=9)
-            text(fig, x0 + 0.17, 0.4125, "LOST CONTROL", size=18, weight="bold", va="center", zorder=9)
+            fig.add_artist(FancyBboxPatch((vx + 0.1, vy + vh / 2 - 0.045), vw - 0.2, 0.09, transform=fig.transFigure,
+                                          boxstyle="round,pad=0,rounding_size=0.01", facecolor="#000000",
+                                          alpha=0.78, edgecolor=CRIT, lw=1.8, zorder=8))
+            text(fig, vx + 0.135, vy + vh / 2, "✗", size=24, color=CRIT, weight="bold", va="center", zorder=9)
+            text(fig, vx + 0.172, vy + vh / 2, "LOST CONTROL", size=19, weight="bold", va="center", zorder=9)
 
     def __call__(self, fig, t, dur):
         fig.patch.set_facecolor(BG)
         header(fig, self.title, self.sub)
         ts = self.sim_time(t)
-        self.panel(fig, 0.035, self.left, "No guard", ORANGE, False, ts)
-        self.panel(fig, 0.52, self.right, "GripGuard", BLUE, True, ts)
+        self.panel(fig, 0.035, self.left, "No guard", ORANGE, False, ts, t)
+        self.panel(fig, 0.52, self.right, "GripGuard", BLUE, True, ts, t)
         cap = ""
         for ct, s in self.captions:
             if ts >= ct:
                 cap = s
+        text(fig, 0.965, 0.925, f"t = {ts:4.1f} s   ·   {self.speed:g}× speed", size=11, color=INK2, ha="right")
         if cap:
-            text(fig, 0.965, 0.925, f"t = {ts:4.1f} s   ·   {self.speed:g}× speed", size=11, color=INK2, ha="right")
-            text(fig, 0.5, 0.012, cap, size=13, ha="center", va="bottom", weight="bold",
+            text(fig, 0.5, 0.352, cap, size=13, ha="center", va="bottom", weight="bold", zorder=12,
                  bbox=dict(boxstyle="round,pad=0.45", facecolor="#000000", edgecolor=AXIS, alpha=0.85))
         if self.note:
             text(fig, 0.965, 0.885, self.note, size=9.5, color=INK2, ha="right")
+        text(fig, 0.5, 0.012, "3D view drawn from the simulator's state every 20 ms. Scenery and weather are "
+             "illustration; the road, speed, steering and grip are the simulation's.", size=8.5, color=INK2,
+             ha="center")
         fade(fig, t, dur)
 
 
@@ -701,7 +744,98 @@ def scene_qnx(results: str):
     return draw
 
 
+XRAY_T = 8.0
+SENSOR_LABELS = [  # (part, label, side, row, appears at)
+    ("wheel_fl", "Wheel-speed sensors (×4)", "L", 0, 0.8),
+    ("imu", "IMU: yaw rate + acceleration", "L", 1, 1.3),
+    ("steer", "Steering-angle sensor", "L", 2, 1.8),
+    ("rain", "Rain + temperature sensors", "L", 3, 2.3),
+    ("qnx", "QNX safety computer\nGripGuard runs here", "R", 0, 3.2),
+    ("wheel_fr", "Brakes (ABS/ESC) at each wheel", "R", 1, 4.4),
+    ("eps", "Electric power steering", "R", 2, 4.9),
+    ("motor", "Drive motor", "R", 3, 5.4),
+]
+
+
 def scene_real_car(fig, t, dur):
+    if t < XRAY_T:
+        real_car_xray(fig, t, dur)
+    else:
+        real_car_diagram(fig, t - XRAY_T, dur - XRAY_T)
+    if abs(t - XRAY_T) < 0.35:
+        fig.add_artist(Rectangle((0, 0), 1, 1, transform=fig.transFigure, facecolor="black",
+                                 alpha=1 - abs(t - XRAY_T) / 0.35, zorder=1000))
+    fade(fig, t, dur)
+
+
+XRAY_CAM = dict(radius=10.0, height=4.6, look_z=0.35, fov=34, xray=True, rain=False)
+XRAY_LAYOUT: Dict[str, Tuple[str, float]] = {}
+
+
+def xray_angle(t):
+    return 2.05 - 0.085 * t
+
+
+def xray_layout(world, d, car_color):
+    """Side and height of each label, from where its part appears mid-shot (fixed, so labels never jump)."""
+    if not XRAY_LAYOUT:
+        from evaluator.scene3d import World
+        img = world.render_orbit(d, 0, 0.0, car_color, "xray", xray_angle(XRAY_T / 2), W / H, **XRAY_CAM)
+        car = world.cars[car_color]
+        names = [p for p, *_ in SENSOR_LABELS]
+        pts = world.project(car, [World.PARTS[n] for n in names], *img.shape[1::-1])
+        iw = img.shape[1]
+        cx = np.median([x for x, _, _ in pts])
+        for side in ("L", "R"):
+            group = sorted([(y, n) for n, (x, y, _) in zip(names, pts) if (x < cx) == (side == "L")])
+            for k, (_, n) in enumerate(group):
+                ys = np.linspace(0.70, 0.26, max(len(group), 4))
+                XRAY_LAYOUT[n] = (side, float(ys[k]))
+    return XRAY_LAYOUT
+
+
+def real_car_xray(fig, t, dur):
+    fig.patch.set_facecolor(BG)
+    world, d, _ = cine_trace(CTX["results"], "dry_curve", "gripguard")
+    car_color = BLUE
+    layout = xray_layout(world, d, car_color)
+    img = world.render_orbit(d, 0, t, car_color, "xray", xray_angle(t), W / H, **XRAY_CAM)
+    view3d(fig, [0, 0, 1, 1], shade(fit(img, [0, 0, 1, 1]), [(0, 0.35), (0.2, 0.8), (0.8, 0.8), (1, 0.45)]))
+    header(fig, "From simulation to a real car", "Concept only: this has not been built or tested on hardware")
+    from evaluator.scene3d import World
+    car = world.cars[car_color]
+    names = [p for p, *_ in SENSOR_LABELS]
+    pts = world.project(car, [World.PARTS[n] for n in names], *img.shape[1::-1])
+    ih, iw = img.shape[:2]
+    for (part, label, _side, _row, t0), (px, py, ok) in zip(SENSOR_LABELS, pts):
+        a = appear(t, t0, 0.4)
+        if a <= 0 or not ok:
+            continue
+        side, yc = layout[part]
+        is_qnx = part == "qnx"
+        kind = "qnx" if is_qnx else ("act" if part in ("wheel_fr", "eps", "motor") else "sensor")
+        edge = {"qnx": BLUE, "act": GOOD, "sensor": WARN}[kind]
+        bw, bh = 0.215, 0.085 if is_qnx else 0.062
+        bx = 0.035 if side == "L" else 0.965 - bw
+        by = yc - bh / 2
+        fig.add_artist(FancyBboxPatch((bx, by), bw, bh, transform=fig.transFigure,
+                                      boxstyle="round,pad=0,rounding_size=0.008", facecolor="#0d0d0d",
+                                      edgecolor=edge, lw=2.2 if is_qnx else 1.3, alpha=0.9 * a, zorder=6))
+        text(fig, bx + bw / 2, yc, label, size=11.5 if is_qnx else 10.5, ha="center", va="center",
+             weight="bold" if is_qnx else "normal", alpha=a, zorder=7, linespacing=1.3)
+        tx, ty = px / iw, 1 - py / ih
+        sx = bx + bw if side == "L" else bx
+        fig.add_artist(Line2D([sx, tx], [yc, ty], transform=fig.transFigure, color=edge, lw=1.4,
+                              alpha=0.9 * a, zorder=5))
+        fig.add_artist(Line2D([tx], [ty], transform=fig.transFigure, marker="o", ms=6, color=edge, mec="black",
+                              mew=1, alpha=a, zorder=6))
+    text(fig, 0.5, 0.105, "Sensors (amber) report to the QNX safety computer (blue). Only commands it authorizes "
+         "reach the brakes,\nsteering and motor (green). Today, the simulator plays every one of these parts.",
+         size=11.5, color=INK, ha="center", va="center", linespacing=1.5, alpha=appear(t, 5.8, 0.6))
+    text(fig, 0.965, 0.03, "Concept illustration", size=9, color=INK2, ha="right")
+
+
+def real_car_diagram(fig, t, dur):
     fig.patch.set_facecolor(BG)
     header(fig, "From simulation to a real car", "Concept only: this has not been built or tested on hardware")
     sens = ["IMU: yaw rate, acceleration", "Wheel-speed sensors", "Steering-angle sensor", "Rain + temperature"]
@@ -735,11 +869,14 @@ def scene_real_car(fig, t, dur):
     text(fig, 0.5, 0.11, "The simulator link becomes the vehicle network. GripGuard would sit on top of ABS/ESC, "
          "not replace them.\nNext step: the same Guardian on a Raspberry Pi running QNX, then the CARLA simulator.", size=11.5, color=INK2, ha="center", va="center", linespacing=1.5,
          alpha=appear(t, 1.5, 0.6))
-    fade(fig, t, dur)
 
 
 def scene_end(fig, t, dur):
     fig.patch.set_facecolor(BG)
+    world, d, cc = cine_trace(CTX["results"], "wet_curve", "gripguard")
+    i = at(d, 14.0 + t)
+    img = world.render(d, i, t, BLUE, "end", W / H, cc)
+    view3d(fig, [0, 0, 1, 1], shade(fit(img, [0, 0, 1, 1]), [(0, 0.40), (0.3, 0.30), (0.78, 0.30), (1, 0.5)]))
     text(fig, 0.5, 0.58, "QNX GripGuard", size=40, weight="bold", ha="center", alpha=appear(t, 0.2, 0.6))
     text(fig, 0.5, 0.49, "Grip-aware runtime assurance for automated driving", size=16, color=INK2, ha="center",
          alpha=appear(t, 0.6, 0.6))
@@ -762,7 +899,7 @@ def build_scenes(results: str) -> List[Tuple[str, float, Callable]]:
             ("dropout", drop.duration, drop)] + \
            ([("qnx", 17.0, scene_qnx(results))] if CTX["qnx"] else []) + \
            [("results", 9.0, scene_results(results)),
-            ("real_car", 12.0, scene_real_car),
+            ("real_car", XRAY_T + 9.0, scene_real_car),
             ("end", 5.0, scene_end)]
 
 
@@ -784,6 +921,7 @@ def main(argv=None):
 
     CTX["qnx"] = os.path.exists(os.path.join(a.results, "runtime_timing.csv"))  # written only for QNX runs
     CTX["results_name"] = os.path.basename(os.path.normpath(a.results))
+    CTX["results"] = a.results
     scenes = build_scenes(a.results)
     if a.only:
         scenes = [s for s in scenes if s[0] in a.only]

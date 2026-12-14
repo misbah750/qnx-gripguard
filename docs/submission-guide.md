@@ -16,7 +16,7 @@ Source: the official rules at https://qnx.devpost.com/rules (read 14 December 20
 | Repository shows it *genuinely* builds for or runs on QNX 8.0 | `qnx/Makefile`, `qnx/src/main_qnx.cpp`, `scripts/qnx_eval.sh`, `results_qnx/` | Done |
 | Build and run instructions naming the QNX version, the target and the toolchain | README, `docs/qnx-qemu-wsl2.md`, Devpost text | Done |
 | Text description of features | `docs/submission/Devpost_Description.md` | Done (fill placeholders) |
-| Video under 3 minutes, showing it functioning on the device, public on YouTube, no copyrighted music | `media/gripguard_demo.mp4` + your screen recording of `scripts/qnx_demo.sh` | **To do: record, edit, upload** |
+| Video under 3 minutes, showing it functioning on the device, public on YouTube, no copyrighted music | `media/gripguard_demo.mp4` (2:11, includes the recorded QNX session, original music) | **To do: upload** |
 | Choose one category | Automotive & Mobility | Choose on the form |
 | Explain how the project uses QNX, naming files and functions | "How it uses QNX" section of the Devpost text | Done |
 | New work during 2 Nov – 15 Dec 2026 | The whole project was made in this period | Done |
@@ -48,26 +48,23 @@ Open https://qnx.devpost.com and click **Join hackathon**. Sign in or create a f
    - Check that the license name appears there. If it doesn't, the `LICENSE` file is not at the top level.
 5. **Check it on GitHub.** The README shows the results tables and figures, and `results_qnx/summary.md` opens.
 
-### 3. Make the video (1.5–2 hours)
+### 3. Upload the video (15 min)
 
-Follow `docs/demo-video.md`:
-1. Screen-record `bash scripts/qnx_demo.sh root@<vm-ip>` in Windows Terminal.
-2. Edit it together with `media/gripguard_demo.mp4` in Clipchamp, to under 2:50.
-3. Add the voice-over from the script in that file. Use no copyrighted music.
-4. Export at 1080p.
-5. Upload to YouTube with **Visibility: Public**, then copy the link.
+`media/gripguard_demo.mp4` is finished: 2 min 11 s, 1080p, original music. Its "Live on QNX" chapter replays a real terminal recording from the QNX VM, which is the footage of the project *functioning on the device* that the rules ask for.
+1. Upload it to YouTube with **Visibility: Public**, and paste the GitHub link into the description.
+2. Copy the YouTube link for Devpost.
 
-The rules ask for footage of the project *functioning on the device it was built for*. The screen recording of the QNX VM is that footage, so don't leave it out.
+Optional: add a voice-over, or swap in your own screen recording of the QNX demo. `docs/demo-video.md` has the script and steps.
 
 ### 4. Fill in the Devpost form (30 min)
 
-Click **Enter a submission** on qnx.devpost.com. Copy each field from `docs/submission/Devpost_Description.md`:
+On qnx.devpost.com, click **Start project** in the sidebar. The form has five steps (Manage team, Project overview, Project details, Additional details, Submit). Copy each field from `docs/submission/Devpost_Description.md`:
 
 | Form field | What to enter |
 |---|---|
 | Project name | QNX GripGuard |
 | Elevator pitch | The short tagline |
-| Thumbnail / image gallery | Stills: run `python -m evaluator.video --results ../results_qnx --stills ../media/stills` in `host\`. Good picks: `qnx_80.png`, `demo_wet_80.png`, `demo_black_ice_80.png`, `results_80.png`, plus `results\black_ice_curve.png`. |
+| Thumbnail / image gallery | Stills: run `python -m evaluator.promo --results ../results_qnx --stills ../media/stills` in `host\`. Good picks: `title_80.png`, `demo_wet_80.png`, `live_qnx_80.png`, `results_80.png`, `why_qnx_80.png`. |
 | About the project | The whole "About the project" section (Devpost accepts Markdown) |
 | Built with | The tags |
 | Try it out / repository URL | Your GitHub URL |
@@ -78,7 +75,7 @@ Click **Enter a submission** on qnx.devpost.com. Copy each field from `docs/subm
 
 Then:
 1. Accept the rules checkbox.
-2. Click **Submit**. Saving a draft is not enough.
+2. Click **Submit project**. Saving a draft is not enough: **My projects** must show the project as **Submitted**.
 3. Open the project page while logged out, or in a private window, to check that the video and links work.
 
 ## What to show the judges

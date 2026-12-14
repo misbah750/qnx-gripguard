@@ -28,7 +28,7 @@ Then ask your question.
 | Host runtime (`main_host.cpp`) | Same core on Windows/Linux, used for development and the PC results |
 | Light simulator, planner, scenarios, evaluator (`host/`, Python) | 19 pytest cases pass. There are 7 scenarios (A dry, B wet, C ice, D black ice without warning, E emergency stop on ice, F wet S-curve, G 0.4 s telemetry dropout in real time) and 6 modes (none, fixed_dry, fixed_ice, gripguard, gripguard_nowheel, oracle). |
 | QNX evaluation | `bash scripts/qnx_eval.sh root@<vm-ip>` does the whole run: it builds, copies to `/tmp/gg` on the VM, runs the unit tests there, then runs `run_all --ssh`. For each run, that starts `gripguard` on QNX over SSH and copies the decision log back. Output goes to `results_qnx/`. |
-| Demo for the video | `bash scripts/qnx_demo.sh root@<vm-ip>`, a paced 75 s terminal demo, plus `media/gripguard_demo.mp4` (1 min 48 s, generated from `results_qnx/`) |
+| Demo for the video | `bash scripts/qnx_demo.sh root@<vm-ip>`, a paced 75 s terminal demo, and `media/gripguard_demo.mp4` (2 min 11 s, 1080p, made by `host/evaluator/promo.py`: 3D views of the runs from `results_qnx/`, a timed recording of `qnx_demo.sh` on the QNX VM from `media/qnx_session/`, a results dashboard, original synthesized music) |
 | CARLA adapter (`host/carla_adapter`) | Written, **never run** (needs a GPU with about 8 GB) |
 
 ## Results (identical with the Guardian on the PC and on QNX 8.0)
@@ -63,7 +63,7 @@ Timing on QNX in the VM is indicative only (Windows → WSL2 → QEMU):
 ## Still to do for the submission
 
 1. Push to a **public** GitHub repository. The MIT `LICENSE` is already in place and must show in About.
-2. Screen-record `scripts/qnx_demo.sh`, edit it with `media/gripguard_demo.mp4` to under 3 minutes (no copyrighted music), and upload it to YouTube as **public**.
+2. Upload `media/gripguard_demo.mp4` (finished, 2:11) to YouTube as **public**, with the GitHub link in the description.
 3. Fill in the Devpost form from `docs/submission/Devpost_Description.md`, choose Automotive & Mobility, and submit.
 
 Details are in `docs/submission-guide.md`, `docs/demo-video.md` and `docs/qnx-qemu-wsl2.md`.

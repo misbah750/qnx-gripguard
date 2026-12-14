@@ -1,0 +1,55 @@
+Script started on 2026-12-14 22:32:11+05:00 [<not executed on terminal>]
+[H[2J[3J[1;36mQNX GripGuard: a grip-aware safety Guardian, running on QNX 8.0[0m
+The car and road are simulated on this laptop; the Guardian runs on QNX in a virtual machine.
+
+[1;36m== 1. QNX 8.0, running in a QEMU virtual machine on this laptop[0m
+[2m$ ssh root@192.168.122.223 uname -a; pidin info[0m
+QNX noname 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+CPU:X86_64 Release:8.0.0  FreeMem:849MB/1023MB BootTime:Dec 14 15:26:58 UTC 2026
+Processes: 24, Threads: 119
+
+[1;36m== 2. GripGuard is built with the QNX SDP 8.0 toolchain (q++, gcc 12.2.0)[0m
+[2m$ file qnx/build-x86_64/gripguard[0m
+qnx/build-x86_64/gripguard: ELF 64-bit LSB pie executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /usr/lib/ldqnx-64.so.2
+
+[1;36m== 3. Its unit tests, running on QNX[0m
+[2m$ ssh root@192.168.122.223 /tmp/gg/gg_tests protocol_vectors.txt[0m
+[ ok ] guardian_replay_is_deterministic
+
+373 checks, 0 failures, 39 tests
+
+[1;36m== 4. Wet curve, same planner: no guard, then GripGuard on QNX[0m
+[2m$ run_all --ssh root@192.168.122.223 --scenarios wet_curve --modes none gripguard[0m
+wet_curve            none               crash     LOC=1 lat= 6.39 m beta= 68.1 deg v= 18.2 t= 20.0 s (0.1 s)
+wet_curve            gripguard          completed LOC=0 lat= 0.33 m beta=  0.8 deg v= 16.8 t= 28.7 s (4.2 s)
+
+[1;36m== 5. Real time at 50 Hz, with a 0.4 s telemetry dropout. Meanwhile, the Guardian's threads on QNX:[0m
+[2m$ ssh root@192.168.122.223 pidin -p gripguard        # priorities: 30 safety, 25 receive, 8 logger (f = FIFO)[0m
+     pid tid name                         prio STATE          Blocked                     
+ 5595159   1 tmp/gg/gripguard              30f RECEIVE        1                           
+ 5595159   2 tmp/gg/gripguard               8f NANOSLEEP                                  
+ 5595159   3 tmp/gg/gripguard              25f SIGWAITINFO                                
+[2m(the run takes about 26 s in real time)[0m
+link_dropout         gripguard          completed LOC=0 lat= 0.15 m beta=  0.7 deg v= 18.8 t= 25.6 s (26.9 s)
+
+[1;36m== 6. What the Guardian logged on QNX: each state change and what triggered it[0m
+  t =   0.00 s   INITIALIZING  triggered by a packet from the simulator
+  t =   0.08 s   LIMITED       triggered by a packet from the simulator
+  t =   1.56 s   NORMAL        triggered by a packet from the simulator
+  t =   6.06 s   DEGRADED      triggered by its own 20 ms timer (no packets)
+  t =   6.08 s   MINIMUM_RISK  triggered by its own 20 ms timer (no packets)
+  t =   6.41 s   RECOVERY      triggered by a packet from the simulator
+  t =   6.81 s   LIMITED       triggered by a packet from the simulator
+  t =   7.02 s   NORMAL        triggered by a packet from the simulator
+  t =  13.95 s   LIMITED       triggered by a packet from the simulator
+  t =  22.99 s   NORMAL        triggered by a packet from the simulator
+  t =  26.22 s   DEGRADED      triggered by its own 20 ms timer (no packets)
+  t =  26.24 s   MINIMUM_RISK  triggered by its own 20 ms timer (no packets)
+
+[1;36m== 7. The Guardian's own timing report (decision time and the 20 ms timer)[0m
+[qnx] decisions=1262 exec_us p50<=10 p95<=10 p99<=30 max=135 | timer interval ms min=18.887 mean=20.000 max=21.172 | missed_deadlines=0
+snapshots overwritten before decision: 0, packets from non-allowed peers: 0
+
+[1;36mDone. Full results: results_qnx/ (scripts/qnx_eval.sh)[0m
+
+Script done on 2026-12-14 22:33:05+05:00 [COMMAND_EXIT_CODE="0"]
