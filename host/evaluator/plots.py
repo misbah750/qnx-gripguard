@@ -64,7 +64,19 @@ def _end_label(ax, x, y, text, color, dx=4, dy=0):
                 va="center", zorder=6)
 
 
-def scenario_figure(name: str, results: List, lib, out_dir: str) -> str:
+def setup_note(realtime: bool, guardian: str = "") -> str:
+    """The line under a figure's title: where the Guardian ran and how the simulator paced it.
+
+    guardian is "" for the C++ host runtime that run_all starts itself, otherwise a description
+    such as "QNX runtime on 192.168.122.223".
+    """
+    pace = "in real time (50 Hz)" if realtime else "in lockstep"
+    if not guardian:
+        return f"Light simulator, C++ Guardian host runtime {pace}. Not CARLA, not the QNX target."
+    return f"Light simulator on the host (not CARLA). Guardian = {guardian}, {pace}."
+
+
+def scenario_figure(name: str, results: List, lib, out_dir: str, guardian: str = "") -> str:
     sc = lib[name]
     track = sc.make_track()
     rs = {r.mode: r for r in results if r.scenario == name}
@@ -153,8 +165,7 @@ def scenario_figure(name: str, results: List, lib, out_dir: str) -> str:
     fig.legend(handles, labels, loc="upper right", ncol=len(labels), frameon=False, fontsize=8.5,
                labelcolor=INK, bbox_to_anchor=(0.995, 0.995))
     fig.suptitle(sc.title, x=0.01, ha="left", fontsize=12, color=INK, y=0.985)
-    fig.text(0.01, 0.905, "Light simulator, C++ Guardian host runtime in lockstep. Not CARLA, not the QNX target.",
-             fontsize=8, color=INK_2)
+    fig.text(0.01, 0.905, setup_note(sc.realtime, guardian), fontsize=8, color=INK_2)
     fig.tight_layout(rect=(0, 0, 1, 0.9))
     path = os.path.join(out_dir, f"{name}.png")
     fig.savefig(path, dpi=130, facecolor=SURFACE)
@@ -162,9 +173,9 @@ def scenario_figure(name: str, results: List, lib, out_dir: str) -> str:
     return path
 
 
-def make_all(results: List, lib, out_dir: str) -> List[str]:
+def make_all(results: List, lib, out_dir: str, guardian: str = "") -> List[str]:
     names = []
     for r in results:
         if r.scenario not in names:
             names.append(r.scenario)
-    return [scenario_figure(n, results, lib, out_dir) for n in names]
+    return [scenario_figure(n, results, lib, out_dir, guardian) for n in names]
